@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Abfallhelfer · Hochschule Pforzheim</title>
+  <style>
+    :root { font-family: system-ui, sans-serif; color: #17241d; background: #f3f6f1; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 760px; padding: 28px 18px 60px; margin: auto; }
+    h1 { font-size: clamp(2rem, 6vw, 3rem); margin: 8px 0; }
+    h2 { font-size: 1.1rem; margin: 0 0 12px; }
+    p { line-height: 1.5; }
+    .eyebrow { color: #326c42; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .75rem; }
+    .panel { background: white; border-radius: 20px; padding: 20px; margin-top: 20px; box-shadow: 0 8px 30px #1a3b2311; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    button, .upload { border: 0; border-radius: 10px; background: #236d3f; color: white; font: inherit; font-weight: 650; padding: 12px 16px; cursor: pointer; }
+    button.secondary, .upload { background: #e6eee6; color: #1d472b; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .upload:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+    .upload input { display: none; }
+    video, #still { display: none; width: 100%; max-height: 420px; object-fit: contain; background: #e9eee8; border-radius: 14px; margin-top: 16px; }
+    #still { max-height: 420px; }
+    .status { color: #46564a; min-height: 1.5em; }
+    .result { border-left: 8px solid #9fa99f; padding: 14px 18px; background: #f3f6f1; border-radius: 10px; margin-top: 16px; }
+    .result strong { font-size: 1.35rem; }
+    .bars { display: grid; gap: 10px; margin-top: 18px; }
+    .barrow { display: grid; grid-template-columns: minmax(120px, 195px) 1fr 48px; align-items: center; gap: 8px; font-size: .92rem; }
+    .bar { height: 12px; background: #e6eee6; border-radius: 99px; overflow: hidden; }
+    .fill { height: 100%; background: #236d3f; width: 0; }
+    .note { font-size: .88rem; color: #526055; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="eyebrow">Studentischer Prototyp · Hochschule Pforzheim</div>
+  <h1>Welcher Abfall wohin?</h1>
+  <p>Halte <strong>einen Gegenstand</strong> vor die Kamera oder lade ein Foto hoch. Das trainierte Modell schlägt eine der vier Abfallarten vor.</p>
+  <section class="panel">
+    <h2>Gegenstand erkennen</h2>
+    <div class="actions">
+      <button id="start">Kamera starten</button>
+      <button id="stop" class="secondary" disabled>Kamera stoppen</button>
+      <label class="upload">Foto auswählen<input id="file" type="file" accept="image/*"></label>
+    </div>
+    <p id="status" class="status" role="status">Modell wird geladen …</p>
+    <video id="video" autoplay muted playsinline></video>
+    <img id="still" alt="Ausgewählter Gegenstand">
+    <div id="result" class="result" aria-live="polite"><strong>Noch kein Ergebnis</strong><p>Starte die Kamera oder wähle ein Foto.</p></div>
+    <div id="bars" class="bars"></div>
+    <p class="note">Eine Bildklassifikation kann Material, Verschmutzung oder Sonderfälle nicht sicher beurteilen. Bei Unsicherheit bitte die Beschriftung am Behälter prüfen.</p>
+  </section>
+  <section class="panel">
+    <h2>Die vier Abfallarten</h2>
+    <p>🟤 Bioabfall · ⚫ Restmüll · 🔵 Altpapier · 🟡 Wertstoffmüll</p>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.7.4/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.4/dist/teachablemachine-image.min.js"></script>
+<script>
+  const emptyLabel = 'Leere Hände / Kein Abfall';
+  const labels = ['Bioabfall', 'Restmüll', 'Altpapier', 'Wertstoffmüll', emptyLabel];
+  const details = {
+    'Bioabfall': ['#795337', 'Brauner Behälter'],
+    'Restmüll': ['#59615d', 'Grauer Behälter'],
+    'Altpapier': ['#2477b8', 'Blauer Behälter'],
+    'Wertstoffmüll': ['#d4a300', 'Gelber Behälter']
+  };
+  const statusEl = document.getElementById('status');
+  const resultEl = document.getElementById('result');
+  const barsEl = document.getElementById('bars');
+  const video = document.getElementById('video');
+  const still = document.getElementById('still');
+  const start = document.getElementById('start');
+  const stop = document.getElementById('stop');
+  const fileInput = document.getElementById('file');
+  let model, stream, frameId, lastRun = 0, photoToken = 0;
+
+  function show(predictions) {
+    const sorted = [...predictions].sort((a, b) => b.probability - a.probability);
+    const top = sorted[0];
+    const isConfident = Boolean(top && top.probability >= 0.75);
+    const isNoWaste = isConfident && top.className === emptyLabel;
+    const binInfo = isConfident && Object.hasOwn(details, top.className) ? details[top.className] : null;
+
+    resultEl.style.borderColor = binInfo ? binInfo[0] : '#9fa99f';
+    const title = document.createElement('strong');
+    const desc = document.createElement('p');
+    if (isNoWaste) {
+      title.textContent = 'Kein Abfall erkannt';
+      desc.textContent = `Bitte einen Abfallgegenstand vor die Kamera halten oder ein passendes Foto auswählen (${Math.round(top.probability * 100)} %).`;
+    } else if (binInfo) {
+      title.textContent = top.className;
+      desc.textContent = `${binInfo[1]} · ${Math.round(top.probability * 100)} % Modellwahrscheinlichkeit`;
+    } else {
+      title.textContent = 'Erkennung unsicher';
+      desc.textContent = 'Gegenstand anders halten oder ein weiteres Foto verwenden.';
+    }
+    resultEl.replaceChildren(title, desc);
+
+    barsEl.replaceChildren();
+    for (const p of predictions) {
+      const row = document.createElement('div'); row.className = 'barrow';
+      const name = document.createElement('span'); name.textContent = p.className;
+      const bar = document.createElement('div'); bar.className = 'bar';
+      const fill = document.createElement('div'); fill.className = 'fill';
+      fill.style.width = `${Math.round(p.probability * 100)}%`;
+      fill.style.background = Object.hasOwn(details, p.className) ? details[p.className][0] : '#7a867d';
+      bar.append(fill);
+      const pct = document.createElement('span'); pct.textContent = `${Math.round(p.probability * 100)} %`;
+      row.append(name, bar, pct); barsEl.append(row);
+    }
+  }
+
+  function stopCamera(nextStatus = 'Kamera gestoppt.') {
+    cancelAnimationFrame(frameId);
+    frameId = null;
+    stream?.getTracks().forEach(track => track.stop());
+    stream = null;
+    video.srcObject = null;
+    video.style.display = 'none';
+    start.disabled = !model;
+    stop.disabled = true;
+    if (nextStatus) statusEl.textContent = nextStatus;
+  }
+
+  async function loadModel() {
+    try {
+      if (!window.tmImage) throw new Error('Die Bibliothek konnte nicht geladen werden. Internetverbindung prüfen.');
+      model = await tmImage.load('./model/model.json', './model/metadata.json');
+      const actual = model.getClassLabels();
+      if (actual.length !== labels.length || actual.some((x, i) => x !== labels[i])) {
+        throw new Error('Die Modellklassen stimmen nicht mit der App überein.');
+      }
+      statusEl.textContent = 'Modell bereit. Kamera starten oder Foto auswählen.';
+      start.disabled = false;
+      fileInput.disabled = false;
+    } catch (e) { statusEl.textContent = `Modell konnte nicht geladen werden: ${e.message}`; }
+  }
+
+  async function loop(t) {
+    if (!stream) return;
+    if (t - lastRun > 300 && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 && !video.paused) {
+      lastRun = t;
+      try {
+        const predictions = await model.predict(video);
+        if (!stream) return;
+        show(predictions);
+      } catch (e) {
+        if (!stream) return;
+        statusEl.textContent = `Erkennung fehlgeschlagen: ${e.message}`;
+      }
+    }
+    if (stream) frameId = requestAnimationFrame(loop);
+  }
+
+  start.disabled = true;
+  fileInput.disabled = true;
+
+  start.onclick = async () => {
+    if (stream || !model) return;
+    start.disabled = true;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Kamerazugriff erfordert HTTPS oder localhost.');
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}, audio: false});
+      } catch (err) {
+        if (err.name === 'OverconstrainedError' || err.name === 'ConstraintNotAllowedError') {
+          stream = await navigator.mediaDevices.getUserMedia({video: true, audio: false});
+        } else {
+          throw err;
+        }
+      }
+      photoToken++;
+      still.style.display = 'none';
+      video.srcObject = stream;
+      video.style.display = 'block';
+      await video.play();
+      lastRun = 0;
+      stop.disabled = false;
+      statusEl.textContent = 'Kamera aktiv. Einen Gegenstand möglichst einzeln zeigen.';
+      frameId = requestAnimationFrame(loop);
+    } catch (e) {
+      stopCamera('');
+      statusEl.textContent = `Kamera nicht verfügbar: ${e.message}`;
+    }
+  };
+
+  stop.onclick = () => stopCamera('Kamera gestoppt.');
+
+  fileInput.onchange = (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!model) {
+      statusEl.textContent = 'Bitte warten, bis das Modell geladen ist.';
+      return;
+    }
+    if (stream) stopCamera('');
+    const currentToken = ++photoToken;
+    const url = URL.createObjectURL(file);
+    statusEl.textContent = 'Foto wird ausgewertet …';
+    still.onload = async () => {
+      try {
+        if (currentToken !== photoToken) return;
+        const predictions = await model.predict(still);
+        if (currentToken !== photoToken) return;
+        show(predictions);
+        statusEl.textContent = 'Foto ausgewertet.';
+      } catch (err) {
+        if (currentToken === photoToken) {
+          statusEl.textContent = `Foto konnte nicht ausgewertet werden: ${err.message}`;
+        }
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    still.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (currentToken === photoToken) {
+        still.style.display = 'none';
+        statusEl.textContent = 'Foto konnte nicht geladen werden.';
+      }
+    };
+    still.style.display = 'block';
+    video.style.display = 'none';
+    still.src = url;
+  };
+
+  loadModel();
+</script>
+</body>
+</html>
