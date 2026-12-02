@@ -30,30 +30,41 @@
     .bar { height: 12px; background: #e6eee6; border-radius: 99px; overflow: hidden; }
     .fill { height: 100%; background: #236d3f; width: 0; }
     .note { font-size: .88rem; color: #526055; }
+    .topline { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .language-switch { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: #e6eee6; }
+    .language-switch button { padding: 6px 10px; border-radius: 7px; background: transparent; color: #1d472b; font-size: .85rem; }
+    .language-switch button[aria-pressed="true"] { background: #236d3f; color: white; }
+    .barrow { grid-template-columns: minmax(140px, 195px) 1fr 48px; }
   </style>
 </head>
 <body>
 <main>
-  <div class="eyebrow">Studentischer Prototyp · Hochschule Pforzheim</div>
-  <h1>Welcher Abfall wohin?</h1>
-  <p>Halte <strong>einen Gegenstand</strong> vor die Kamera oder lade ein Foto hoch. Das trainierte Modell schlägt eine der vier Abfallarten vor.</p>
+  <div class="topline">
+    <div id="eyebrow" class="eyebrow">Studentischer Prototyp · Hochschule Pforzheim</div>
+    <div id="language-switch" class="language-switch" role="group" aria-label="Sprache wählen">
+      <button id="lang-de" type="button" aria-pressed="true" lang="de">DE</button>
+      <button id="lang-en" type="button" aria-pressed="false" lang="en">EN</button>
+    </div>
+  </div>
+  <h1 id="heading">Welcher Abfall wohin?</h1>
+  <p><span id="intro-before">Halte </span><strong id="intro-emphasis">einen Gegenstand</strong><span id="intro-after"> vor die Kamera oder lade ein Foto hoch. Das trainierte Modell schlägt eine der vier Abfallarten vor.</span></p>
   <section class="panel">
-    <h2>Gegenstand erkennen</h2>
+    <h2 id="recognize-heading">Gegenstand erkennen</h2>
     <div class="actions">
       <button id="start">Kamera starten</button>
       <button id="stop" class="secondary" disabled>Kamera stoppen</button>
-      <label class="upload">Foto auswählen<input id="file" type="file" accept="image/*"></label>
+      <label class="upload"><span id="upload-label">Foto auswählen</span><input id="file" type="file" accept="image/*"></label>
     </div>
     <p id="status" class="status" role="status">Modell wird geladen …</p>
     <video id="video" autoplay muted playsinline></video>
     <img id="still" alt="Ausgewählter Gegenstand">
     <div id="result" class="result" aria-live="polite"><strong>Noch kein Ergebnis</strong><p>Starte die Kamera oder wähle ein Foto.</p></div>
     <div id="bars" class="bars"></div>
-    <p class="note">Eine Bildklassifikation kann Material, Verschmutzung oder Sonderfälle nicht sicher beurteilen. Bei Unsicherheit bitte die Beschriftung am Behälter prüfen.</p>
+    <p id="note" class="note">Eine Bildklassifikation kann Material, Verschmutzung oder Sonderfälle nicht sicher beurteilen. Bei Unsicherheit bitte die Beschriftung am Behälter prüfen.</p>
   </section>
   <section class="panel">
-    <h2>Die vier Abfallarten</h2>
-    <p>🟤 Bioabfall · ⚫ Restmüll · 🔵 Altpapier · 🟡 Wertstoffmüll</p>
+    <h2 id="waste-heading">Die vier Abfallarten</h2>
+    <p id="waste-list">🟤 Bioabfall · ⚫ Restmüll · 🔵 Altpapier · 🟡 Wertstoffmüll</p>
   </section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.7.4/dist/tf.min.js"></script>
@@ -75,9 +86,93 @@
   const start = document.getElementById('start');
   const stop = document.getElementById('stop');
   const fileInput = document.getElementById('file');
+  const translations = {
+    de: {
+      pageTitle: 'Abfallhelfer · Hochschule Pforzheim', languageSwitch: 'Sprache wählen',
+      eyebrow: 'Studentischer Prototyp · Hochschule Pforzheim', heading: 'Welcher Abfall wohin?',
+      introBefore: 'Halte ', introEmphasis: 'einen Gegenstand',
+      introAfter: ' vor die Kamera oder lade ein Foto hoch. Das trainierte Modell schlägt eine der vier Abfallarten vor.',
+      recognizeHeading: 'Gegenstand erkennen', start: 'Kamera starten', stop: 'Kamera stoppen', upload: 'Foto auswählen',
+      stillAlt: 'Ausgewählter Gegenstand', noResult: 'Noch kein Ergebnis', noResultDesc: 'Starte die Kamera oder wähle ein Foto.',
+      note: 'Eine Bildklassifikation kann Material, Verschmutzung oder Sonderfälle nicht sicher beurteilen. Bei Unsicherheit bitte die Beschriftung am Behälter prüfen.',
+      wasteHeading: 'Die vier Abfallarten',
+      loading: 'Modell wird geladen …', ready: 'Modell bereit. Kamera starten oder Foto auswählen.',
+      libraryMissing: 'Modell konnte nicht geladen werden: Bibliothek fehlt. Internetverbindung prüfen.',
+      modelMismatch: 'Modell konnte nicht geladen werden: Die Modellklassen stimmen nicht mit der App überein.',
+      modelError: 'Modell konnte nicht geladen werden.', detectError: 'Erkennung fehlgeschlagen.',
+      cameraActive: 'Kamera aktiv. Einen Gegenstand möglichst einzeln zeigen.', cameraStopped: 'Kamera gestoppt.',
+      cameraHttps: 'Kamera nicht verfügbar: Kamerazugriff erfordert HTTPS oder localhost.', cameraError: 'Kamera nicht verfügbar.',
+      waitingModel: 'Bitte warten, bis das Modell geladen ist.', evaluating: 'Foto wird ausgewertet …',
+      evaluated: 'Foto ausgewertet.', photoError: 'Foto konnte nicht ausgewertet werden.', photoLoadError: 'Foto konnte nicht geladen werden.',
+      noWaste: 'Kein Abfall erkannt', noWasteDesc: 'Bitte einen Abfallgegenstand vor die Kamera halten oder ein passendes Foto auswählen',
+      uncertain: 'Erkennung unsicher', uncertainDesc: 'Gegenstand anders halten oder ein weiteres Foto verwenden.',
+      probability: 'Modellwahrscheinlichkeit',
+      labels: {'Bioabfall': 'Bioabfall', 'Restmüll': 'Restmüll', 'Altpapier': 'Altpapier', 'Wertstoffmüll': 'Wertstoffmüll', 'Leere Hände / Kein Abfall': 'Leere Hände / Kein Abfall'},
+      bins: {'Bioabfall': 'Brauner Behälter', 'Restmüll': 'Grauer Behälter', 'Altpapier': 'Blauer Behälter', 'Wertstoffmüll': 'Gelber Behälter'}
+    },
+    en: {
+      pageTitle: 'Waste Sorting Helper · Pforzheim University', languageSwitch: 'Choose language',
+      eyebrow: 'Student prototype · Pforzheim University', heading: 'Which bin does it go in?',
+      introBefore: 'Hold ', introEmphasis: 'one item',
+      introAfter: ' in front of the camera or upload a photo. The trained model suggests one of four waste categories.',
+      recognizeHeading: 'Identify an item', start: 'Start camera', stop: 'Stop camera', upload: 'Choose photo',
+      stillAlt: 'Selected item', noResult: 'No result yet', noResultDesc: 'Start the camera or choose a photo.',
+      note: 'Image classification cannot reliably assess the material, contamination or special cases. If unsure, check the label on the bin.',
+      wasteHeading: 'The four waste categories',
+      loading: 'Loading model …', ready: 'Model ready. Start the camera or choose a photo.',
+      libraryMissing: 'Could not load the model: library unavailable. Check your internet connection.',
+      modelMismatch: 'Could not load the model: the model classes do not match the app.',
+      modelError: 'Could not load the model.', detectError: 'Classification failed.',
+      cameraActive: 'Camera active. Show one item at a time.', cameraStopped: 'Camera stopped.',
+      cameraHttps: 'Camera unavailable: camera access requires HTTPS or localhost.', cameraError: 'Camera unavailable.',
+      waitingModel: 'Please wait until the model has loaded.', evaluating: 'Analyzing photo …',
+      evaluated: 'Photo analyzed.', photoError: 'Could not analyze the photo.', photoLoadError: 'Could not load the photo.',
+      noWaste: 'No waste detected', noWasteDesc: 'Hold a waste item in front of the camera or choose a suitable photo',
+      uncertain: 'Uncertain result', uncertainDesc: 'Show the item from another angle or try a different photo.',
+      probability: 'model probability',
+      labels: {'Bioabfall': 'Organic waste', 'Restmüll': 'Residual waste', 'Altpapier': 'Paper', 'Wertstoffmüll': 'Recyclables', 'Leere Hände / Kein Abfall': 'Empty hands / No waste'},
+      bins: {'Bioabfall': 'Brown bin', 'Restmüll': 'Grey bin', 'Altpapier': 'Blue bin', 'Wertstoffmüll': 'Yellow bin'}
+    }
+  };
+  let language = 'de';
+  let statusKey = 'loading';
+  let lastPredictions = null;
   let model, stream, frameId, lastRun = 0, photoToken = 0;
 
+  function setStatus(key) {
+    statusKey = key;
+    statusEl.textContent = translations[language][key];
+  }
+
+  function setLanguage(nextLanguage) {
+    language = nextLanguage;
+    const t = translations[language];
+    document.documentElement.lang = language;
+    document.title = t.pageTitle;
+    document.getElementById('language-switch').setAttribute('aria-label', t.languageSwitch);
+    document.getElementById('lang-de').setAttribute('aria-pressed', String(language === 'de'));
+    document.getElementById('lang-en').setAttribute('aria-pressed', String(language === 'en'));
+    for (const [id, key] of Object.entries({
+      eyebrow: 'eyebrow', heading: 'heading', 'intro-before': 'introBefore',
+      'intro-emphasis': 'introEmphasis', 'intro-after': 'introAfter',
+      'recognize-heading': 'recognizeHeading', start: 'start', stop: 'stop',
+      'upload-label': 'upload', note: 'note', 'waste-heading': 'wasteHeading'
+    })) document.getElementById(id).textContent = t[key];
+    still.alt = t.stillAlt;
+    document.getElementById('waste-list').textContent =
+      `🟤 ${t.labels['Bioabfall']} · ⚫ ${t.labels['Restmüll']} · 🔵 ${t.labels['Altpapier']} · 🟡 ${t.labels['Wertstoffmüll']}`;
+    statusEl.textContent = t[statusKey];
+    if (lastPredictions) show(lastPredictions);
+    else resultEl.replaceChildren(Object.assign(document.createElement('strong'), {textContent: t.noResult}),
+      Object.assign(document.createElement('p'), {textContent: t.noResultDesc}));
+  }
+
+  document.getElementById('lang-de').onclick = () => setLanguage('de');
+  document.getElementById('lang-en').onclick = () => setLanguage('en');
+
   function show(predictions) {
+    lastPredictions = predictions;
+    const t = translations[language];
     const sorted = [...predictions].sort((a, b) => b.probability - a.probability);
     const top = sorted[0];
     const isConfident = Boolean(top && top.probability >= 0.75);
@@ -88,21 +183,21 @@
     const title = document.createElement('strong');
     const desc = document.createElement('p');
     if (isNoWaste) {
-      title.textContent = 'Kein Abfall erkannt';
-      desc.textContent = `Bitte einen Abfallgegenstand vor die Kamera halten oder ein passendes Foto auswählen (${Math.round(top.probability * 100)} %).`;
+      title.textContent = t.noWaste;
+      desc.textContent = `${t.noWasteDesc} (${Math.round(top.probability * 100)} %).`;
     } else if (binInfo) {
-      title.textContent = top.className;
-      desc.textContent = `${binInfo[1]} · ${Math.round(top.probability * 100)} % Modellwahrscheinlichkeit`;
+      title.textContent = t.labels[top.className];
+      desc.textContent = `${t.bins[top.className]} · ${Math.round(top.probability * 100)} % ${t.probability}`;
     } else {
-      title.textContent = 'Erkennung unsicher';
-      desc.textContent = 'Gegenstand anders halten oder ein weiteres Foto verwenden.';
+      title.textContent = t.uncertain;
+      desc.textContent = t.uncertainDesc;
     }
     resultEl.replaceChildren(title, desc);
 
     barsEl.replaceChildren();
     for (const p of predictions) {
       const row = document.createElement('div'); row.className = 'barrow';
-      const name = document.createElement('span'); name.textContent = p.className;
+      const name = document.createElement('span'); name.textContent = t.labels[p.className] || p.className;
       const bar = document.createElement('div'); bar.className = 'bar';
       const fill = document.createElement('div'); fill.className = 'fill';
       fill.style.width = `${Math.round(p.probability * 100)}%`;
@@ -113,7 +208,7 @@
     }
   }
 
-  function stopCamera(nextStatus = 'Kamera gestoppt.') {
+  function stopCamera(nextStatus = 'cameraStopped') {
     cancelAnimationFrame(frameId);
     frameId = null;
     stream?.getTracks().forEach(track => track.stop());
@@ -122,21 +217,23 @@
     video.style.display = 'none';
     start.disabled = !model;
     stop.disabled = true;
-    if (nextStatus) statusEl.textContent = nextStatus;
+    if (nextStatus) setStatus(nextStatus);
   }
 
   async function loadModel() {
     try {
-      if (!window.tmImage) throw new Error('Die Bibliothek konnte nicht geladen werden. Internetverbindung prüfen.');
+      if (!window.tmImage) { setStatus('libraryMissing'); return; }
       model = await tmImage.load('./model/model.json', './model/metadata.json');
       const actual = model.getClassLabels();
       if (actual.length !== labels.length || actual.some((x, i) => x !== labels[i])) {
-        throw new Error('Die Modellklassen stimmen nicht mit der App überein.');
+        model = null;
+        setStatus('modelMismatch');
+        return;
       }
-      statusEl.textContent = 'Modell bereit. Kamera starten oder Foto auswählen.';
+      setStatus('ready');
       start.disabled = false;
       fileInput.disabled = false;
-    } catch (e) { statusEl.textContent = `Modell konnte nicht geladen werden: ${e.message}`; }
+    } catch (e) { console.error(e); setStatus('modelError'); }
   }
 
   async function loop(t) {
@@ -149,7 +246,8 @@
         show(predictions);
       } catch (e) {
         if (!stream) return;
-        statusEl.textContent = `Erkennung fehlgeschlagen: ${e.message}`;
+        console.error(e);
+        setStatus('detectError');
       }
     }
     if (stream) frameId = requestAnimationFrame(loop);
@@ -163,7 +261,9 @@
     start.disabled = true;
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error('Kamerazugriff erfordert HTTPS oder localhost.');
+        setStatus('cameraHttps');
+        start.disabled = false;
+        return;
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}, audio: false});
@@ -181,38 +281,40 @@
       await video.play();
       lastRun = 0;
       stop.disabled = false;
-      statusEl.textContent = 'Kamera aktiv. Einen Gegenstand möglichst einzeln zeigen.';
+      setStatus('cameraActive');
       frameId = requestAnimationFrame(loop);
     } catch (e) {
-      stopCamera('');
-      statusEl.textContent = `Kamera nicht verfügbar: ${e.message}`;
+      stopCamera(null);
+      console.error(e);
+      setStatus('cameraError');
     }
   };
 
-  stop.onclick = () => stopCamera('Kamera gestoppt.');
+  stop.onclick = () => stopCamera();
 
   fileInput.onchange = (e) => {
     const file = e.target.files[0];
     e.target.value = '';
     if (!file) return;
     if (!model) {
-      statusEl.textContent = 'Bitte warten, bis das Modell geladen ist.';
+      setStatus('waitingModel');
       return;
     }
-    if (stream) stopCamera('');
+    if (stream) stopCamera(null);
     const currentToken = ++photoToken;
     const url = URL.createObjectURL(file);
-    statusEl.textContent = 'Foto wird ausgewertet …';
+    setStatus('evaluating');
     still.onload = async () => {
       try {
         if (currentToken !== photoToken) return;
         const predictions = await model.predict(still);
         if (currentToken !== photoToken) return;
         show(predictions);
-        statusEl.textContent = 'Foto ausgewertet.';
+        setStatus('evaluated');
       } catch (err) {
         if (currentToken === photoToken) {
-          statusEl.textContent = `Foto konnte nicht ausgewertet werden: ${err.message}`;
+          console.error(err);
+          setStatus('photoError');
         }
       } finally {
         URL.revokeObjectURL(url);
@@ -222,7 +324,7 @@
       URL.revokeObjectURL(url);
       if (currentToken === photoToken) {
         still.style.display = 'none';
-        statusEl.textContent = 'Foto konnte nicht geladen werden.';
+        setStatus('photoLoadError');
       }
     };
     still.style.display = 'block';
@@ -230,6 +332,7 @@
     still.src = url;
   };
 
+  setLanguage('de');
   loadModel();
 </script>
 </body>
